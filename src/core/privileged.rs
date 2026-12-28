@@ -87,8 +87,8 @@ pub fn run_helper() -> Result<()> {
     std::io::stdin()
         .read_to_string(&mut payload)
         .context("не удалось прочитать запрос привилегированной операции из stdin")?;
-    let op: PrivilegedOp = serde_json::from_str(&payload)
-        .context("некорректный запрос привилегированной операции")?;
+    let op: PrivilegedOp =
+        serde_json::from_str(&payload).context("некорректный запрос привилегированной операции")?;
 
     let response = match execute(op) {
         Ok(output) => OpResponse {
@@ -130,8 +130,8 @@ pub fn invoke(op: PrivilegedOp) -> Result<OpOutput> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let payload = serde_json::to_vec(&op)
-        .context("не удалось сериализовать привилегированную операцию")?;
+    let payload =
+        serde_json::to_vec(&op).context("не удалось сериализовать привилегированную операцию")?;
     let mut child = command.spawn().with_context(|| {
         format!(
             "не удалось запустить привилегированный процесс {} {SERVICE_OP_ARG}",

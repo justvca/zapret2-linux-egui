@@ -49,12 +49,6 @@ pub struct StatusSnapshot {
     pub service_name: String,
 }
 
-impl StatusSnapshot {
-    pub fn any_running(&self) -> bool {
-        self.service_running || self.process_running
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceState {
     pub installed: bool,
@@ -131,37 +125,6 @@ pub fn any_service_running() -> bool {
     service_state_named(SERVICE_NAME).running || service_state_named(LEGACY_SERVICE_NAME).running
 }
 
-/// Name of the service the GUI should start/stop, preferring the GUI unit.
-pub fn active_service_name() -> Option<&'static str> {
-    let own = service_state_named(SERVICE_NAME);
-    let legacy = service_state_named(LEGACY_SERVICE_NAME);
-    if own.running {
-        Some(SERVICE_NAME)
-    } else if legacy.running {
-        Some(LEGACY_SERVICE_NAME)
-    } else if own.installed {
-        Some(SERVICE_NAME)
-    } else if legacy.installed {
-        Some(LEGACY_SERVICE_NAME)
-    } else {
-        None
-    }
-}
-
-pub fn stop_active_service() -> Result<()> {
-    match active_service_name() {
-        Some(LEGACY_SERVICE_NAME) => stop_service_named(LEGACY_SERVICE_NAME),
-        _ => stop_service(),
-    }
-}
-
-pub fn start_active_service() -> Result<()> {
-    match active_service_name() {
-        Some(LEGACY_SERVICE_NAME) => start_service_named(LEGACY_SERVICE_NAME),
-        _ => start_service(),
-    }
-}
-
 /// Finds the first process whose comm or argv[0] basename equals one of the
 /// given names by scanning `/proc`.
 fn find_process_pid(names: &[&str]) -> Option<u32> {
@@ -222,19 +185,6 @@ fn clear_firewalls() {
     let _ = iptables::clear_firewall();
 }
 
-/// True when quitting the GUI has to stop a temporary `nfqws2`/firewall.
-///
-/// A service-owned process is left running, and when bypass is disabled there
-/// is nothing to clean up at all: in both cases quitting must not spawn
-/// `pkexec` or ask for a password.
-pub fn direct_cleanup_needed(tester_running: bool) -> bool {
-    cleanup_needed(tester_running, nfqws_running(), any_service_running())
-}
-
-fn cleanup_needed(tester_running: bool, nfqws_running: bool, service_running: bool) -> bool {
-    tester_running || (nfqws_running && !service_running)
-}
-
 fn process_args(pid: u32) -> Option<Vec<String>> {
     let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let args: Vec<String> = raw
@@ -288,16 +238,6 @@ impl DetectedService {
         }
         if let Some(mode) = self.game_filter {
             settings.game_filter = mode;
-        }
-        if let Some(ports) = &self.game_filter_tcp {
-            if settings::is_valid_ports(ports) {
-                settings.game_filter_tcp = ports.clone();
-            }
-        }
-        if let Some(ports) = &self.game_filter_udp {
-            if settings::is_valid_ports(ports) {
-                settings.game_filter_udp = ports.clone();
-            }
         }
         if let Some(mode) = self.ipset_mode {
             settings.ipset_mode = mode;
@@ -480,8 +420,6 @@ fn detect_from_args(
                 strategies_list,
                 youtube_ws,
                 game_filter,
-                game_filter_tcp.as_deref(),
-                game_filter_udp.as_deref(),
             )
         });
 
@@ -653,8 +591,6 @@ fn match_strategy(
     strategies_list: &[Strategy],
     youtube_ws: Option<YoutubeWsMode>,
     game_filter: Option<GameFilterMode>,
-    game_filter_tcp: Option<&str>,
-    game_filter_udp: Option<&str>,
 ) -> Option<String> {
     if args.is_empty() {
         return None;
@@ -662,8 +598,6 @@ fn match_strategy(
 
     let runtime_settings = Settings {
         game_filter: game_filter.unwrap_or_default(),
-        game_filter_tcp: game_filter_tcp.unwrap_or("1024-65535").to_string(),
-        game_filter_udp: game_filter_udp.unwrap_or("1024-65535").to_string(),
         youtube_ws: youtube_ws.unwrap_or_default(),
         ..Settings::default()
     };
@@ -875,9 +809,7 @@ fn start_direct_process(
         } else if spawn_started.elapsed() >= AUTH_TIMEOUT {
             let _ = child.kill();
             let _ = child.wait();
-            bail!(
-                "не удалось запустить nfqws2 через pkexec: истекло время ожидания авторизации"
-            );
+            bail!("не удалось запустить nfqws2 через pkexec: истекло время ожидания авторизации");
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -1025,7 +957,10 @@ impl WorkerResponse {
     }
 }
 
-fn write_worker_response(output: &mut impl Write, response: &WorkerResponse) -> std::io::Result<()> {
+fn write_worker_response(
+    output: &mut impl Write,
+    response: &WorkerResponse,
+) -> std::io::Result<()> {
     let line = serde_json::to_string(response)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
     writeln!(output, "{line}")?;
@@ -1118,12 +1053,7 @@ pub fn run_tester_worker() -> Result<()> {
                 } else {
                     let paths = AppPaths::from_root(root);
                     match start_direct_with_args(
-                        &paths,
-                        &args,
-                        &tcp_ports,
-                        &udp_ports,
-                        &interface,
-                        backend,
+                        &paths, &args, &tcp_ports, &udp_ports, &interface, backend,
                     ) {
                         Ok(process) => {
                             state.active = Some(process);
@@ -1231,10 +1161,7 @@ impl WorkerConnection {
                 self.closed = true;
                 let _ = self.child.kill();
                 let _ = self.child.wait();
-                bail!(
-                    "служебный процесс не ответил за {} с",
-                    timeout.as_secs()
-                )
+                bail!("служебный процесс не ответил за {} с", timeout.as_secs())
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 self.closed = true;
@@ -1405,12 +1332,7 @@ impl Drop for TesterWorker {
 }
 
 impl TesterWorkerHandle {
-    pub fn start(
-        &self,
-        paths: &AppPaths,
-        strategy: &Strategy,
-        settings: &Settings,
-    ) -> Result<()> {
+    pub fn start(&self, paths: &AppPaths, strategy: &Strategy, settings: &Settings) -> Result<()> {
         let args = strategy.args(paths, settings);
         if args.is_empty() {
             bail!("в стратегии нет аргументов nfqws2");
@@ -1513,9 +1435,9 @@ fn read_installed_strategy(root: &Path) -> Option<String> {
 /// Quotes one argument for a systemd `ExecStart=` line.
 pub fn quote_systemd_arg(arg: &str) -> String {
     let needs_quotes = arg.is_empty()
-        || arg.chars().any(|ch| {
-            ch.is_whitespace() || matches!(ch, '"' | '\'' | '\\' | ';' | '$' | '%')
-        });
+        || arg
+            .chars()
+            .any(|ch| ch.is_whitespace() || matches!(ch, '"' | '\'' | '\\' | ';' | '$' | '%'));
     let escaped: String = arg
         .chars()
         .flat_map(|ch| match ch {
@@ -1865,48 +1787,16 @@ pub fn install(paths: &AppPaths, strategy: &Strategy, settings: &Settings) -> Re
         std::thread::sleep(Duration::from_millis(250));
     }
 
-    let status = run_hidden("systemctl", &["status", "--no-pager", "--lines=10", SERVICE_NAME])
-        .map(|output| output_text(&output))
-        .unwrap_or_default();
+    let status = run_hidden(
+        "systemctl",
+        &["status", "--no-pager", "--lines=10", SERVICE_NAME],
+    )
+    .map(|output| output_text(&output))
+    .unwrap_or_default();
     bail!(
         "служба создана, но не перешла в состояние active. {}",
         status.trim()
     )
-}
-
-pub fn start_service() -> Result<()> {
-    start_service_named(SERVICE_NAME)
-}
-
-fn start_service_named(name: &str) -> Result<()> {
-    if !unit_path(name).is_file() {
-        bail!("служба {name} не установлена");
-    }
-    privileged::invoke(PrivilegedOp::StartService {
-        name: name.to_string(),
-    })?;
-    Ok(())
-}
-
-pub fn stop_service() -> Result<()> {
-    stop_service_named(SERVICE_NAME)
-}
-
-fn stop_service_named(name: &str) -> Result<()> {
-    if !unit_path(name).is_file() {
-        return Ok(());
-    }
-    privileged::invoke(PrivilegedOp::StopService {
-        name: name.to_string(),
-    })?;
-    let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(8) {
-        if !service_state_named(name).running {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    bail!("служба не остановилась за отведённое время")
 }
 
 /// Stops and removes the GUI unit (and a legacy unit if present), plus the
@@ -1926,17 +1816,6 @@ pub fn delete_service() -> Result<()> {
     let result = privileged::invoke(PrivilegedOp::DeleteService { units }).map(|_| ());
     let _ = std::fs::remove_file(root.join("gui_data").join("service.strategy"));
     result
-}
-
-pub fn open_path(path: &Path) -> Result<()> {
-    Command::new("xdg-open")
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .with_context(|| format!("не удалось открыть {}", path.display()))?;
-    Ok(())
 }
 
 /// Opens an external URL in the default browser through `xdg-open`.
@@ -1960,7 +1839,10 @@ mod tests {
     fn uses_expected_systemd_unit_name() {
         assert_eq!(SERVICE_NAME, "zapret2");
         assert_eq!(LEGACY_SERVICE_NAME, "zapret");
-        assert_eq!(unit_path("zapret2"), PathBuf::from("/etc/systemd/system/zapret2.service"));
+        assert_eq!(
+            unit_path("zapret2"),
+            PathBuf::from("/etc/systemd/system/zapret2.service")
+        );
     }
 
     #[test]
@@ -1975,9 +1857,8 @@ mod tests {
             "--lua-init=@/var/cache/zapret2/lua/x.lua"
         );
         assert_eq!(quote_systemd_arg("--comment=100%"), "\"--comment=100%%\"");
-        let tokens = split_systemd_args(
-            r#""/var/cache/zapret2/bin/nfqws2" --uid=0:0 "--name=Domain Quic""#,
-        );
+        let tokens =
+            split_systemd_args(r#""/var/cache/zapret2/bin/nfqws2" --uid=0:0 "--name=Domain Quic""#);
         assert_eq!(tokens[0], "/var/cache/zapret2/bin/nfqws2");
         assert_eq!(tokens[1], "--uid=0:0");
         assert_eq!(tokens[2], "--name=Domain Quic");
@@ -1994,21 +1875,9 @@ mod tests {
         );
         assert!(unit.contains("WorkingDirectory=\"/tmp/zapret test/bin\"\n"));
         assert!(unit.contains("\"/tmp/zapret test/bin/nfqws2\""));
-        assert!(unit.contains("ExecStartPre=") && unit.contains("-f \"/tmp/zapret test/zapret.nft\""));
-    }
-
-    #[test]
-    fn quit_cleanup_is_only_needed_for_temporary_processes() {
-        // Nothing running: quitting must be instant and password-free.
-        assert!(!cleanup_needed(false, false, false));
-        // Bypass disabled while the service is stopped: nothing to clean up.
-        assert!(!cleanup_needed(false, false, true));
-        // Service-owned nfqws2 must survive the GUI exit.
-        assert!(!cleanup_needed(false, true, true));
-        // A leftover quick-launch or an active auto-test needs cleanup.
-        assert!(cleanup_needed(false, true, false));
-        assert!(cleanup_needed(true, false, false));
-        assert!(cleanup_needed(true, true, false));
+        assert!(
+            unit.contains("ExecStartPre=") && unit.contains("-f \"/tmp/zapret test/zapret.nft\"")
+        );
     }
 
     #[test]
@@ -2148,8 +2017,6 @@ mod tests {
             &strategies_list,
             Some(runtime.youtube_ws),
             Some(runtime.game_filter),
-            None,
-            None,
         );
         assert_eq!(matched.as_deref(), Some(strategy.id.as_str()));
     }

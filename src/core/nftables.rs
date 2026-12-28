@@ -93,12 +93,7 @@ pub fn render_ruleset(tcp_ports: &str, udp_ports: &str, interface: &str) -> Stri
 }
 
 /// Writes a ruleset file that `nft -f` and the systemd unit can read.
-pub fn write_ruleset(
-    path: &Path,
-    tcp_ports: &str,
-    udp_ports: &str,
-    interface: &str,
-) -> Result<()> {
+pub fn write_ruleset(path: &Path, tcp_ports: &str, udp_ports: &str, interface: &str) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("не удалось создать {}", parent.display()))?;
@@ -112,8 +107,12 @@ pub fn write_ruleset(
 /// Applies a previously written ruleset file through `nft -f` under root.
 pub fn apply_ruleset_file(path: &Path) -> Result<()> {
     let path_text = path.to_string_lossy().to_string();
-    super::elevate::run_privileged_checked("nft", &["-f", &path_text])
-        .with_context(|| format!("не удалось применить правила nftables из {}", path.display()))?;
+    super::elevate::run_privileged_checked("nft", &["-f", &path_text]).with_context(|| {
+        format!(
+            "не удалось применить правила nftables из {}",
+            path.display()
+        )
+    })?;
     Ok(())
 }
 
@@ -131,10 +130,8 @@ pub fn install_firewall(
 
 /// Removes the zapret table; a missing table is not an error.
 pub fn clear_firewall() -> Result<()> {
-    let output = super::elevate::run_privileged(
-        "nft",
-        &["delete", "table", TABLE_FAMILY, TABLE_NAME],
-    )?;
+    let output =
+        super::elevate::run_privileged("nft", &["delete", "table", TABLE_FAMILY, TABLE_NAME])?;
     if output.status.success() {
         return Ok(());
     }
@@ -144,7 +141,8 @@ pub fn clear_firewall() -> Result<()> {
         String::from_utf8_lossy(&output.stderr)
     )
     .to_ascii_lowercase();
-    if text.contains("no such file") || text.contains("no such table") || text.contains("not found") {
+    if text.contains("no such file") || text.contains("no such table") || text.contains("not found")
+    {
         return Ok(());
     }
     anyhow::bail!(
@@ -167,7 +165,9 @@ mod tests {
         assert!(rules.contains("type filter hook prerouting priority 0"));
         assert!(rules.contains("meta mark != 0x40000000 tcp dport { 80, 443, 1024-65535 } ct original packets 1-6 counter queue num 200 bypass"));
         assert!(rules.contains("meta mark != 0x40000000 udp dport { 443, 19294-19344 } ct original packets 1-6 counter queue num 200 bypass"));
-        assert!(rules.contains("tcp sport { 80, 443, 1024-65535 } ct reply packets 1-3 counter queue num 200 bypass"));
+        assert!(rules.contains(
+            "tcp sport { 80, 443, 1024-65535 } ct reply packets 1-3 counter queue num 200 bypass"
+        ));
         assert!(!rules.contains("oifname"));
         assert!(!rules.contains("iifname"));
     }
@@ -186,7 +186,10 @@ mod tests {
 
     #[test]
     fn normalizes_and_deduplicates_ports() {
-        assert_eq!(normalize_ports("80, 443,443, 1024-65535, bad, 0, 9000-8000"), "80, 443, 1024-65535");
+        assert_eq!(
+            normalize_ports("80, 443,443, 1024-65535, bad, 0, 9000-8000"),
+            "80, 443, 1024-65535"
+        );
     }
 
     #[test]

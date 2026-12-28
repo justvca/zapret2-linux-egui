@@ -220,7 +220,14 @@ pub fn enable_tcp_timestamps() -> Result<String, String> {
 
 fn system_proxy() -> Option<String> {
     let mut found = None;
-    for key in ["http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+    for key in [
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+    ] {
         if let Ok(value) = std::env::var(key) {
             if !value.trim().is_empty() {
                 found = Some(format!("{key}={value}"));
@@ -285,12 +292,12 @@ pub fn running_conflicts() -> Vec<String> {
 pub fn stop_conflicting_services() -> Vec<String> {
     let names = running_conflicts();
     if names.is_empty() {
-        return vec!["запущенных конфликтующих служб не найдено".to_string()];
+        return vec!["Запущенных конфликтующих служб не найдено".to_string()];
     }
     match privileged::invoke(PrivilegedOp::StopConflicts { names }) {
         Ok(output) => {
             if output.lines.is_empty() {
-                vec!["запущенных конфликтующих служб не найдено".to_string()]
+                vec!["Запущенных конфликтующих служб не найдено".to_string()]
             } else {
                 output.lines
             }
@@ -413,7 +420,11 @@ pub fn clear_discord_cache() -> Vec<String> {
         ("discord", "Discord", "Discord"),
         ("discordptb", "DiscordPTB", "Discord PTB"),
         ("discordcanary", "DiscordCanary", "Discord Canary"),
-        ("discorddevelopment", "DiscordDevelopment", "Discord Development"),
+        (
+            "discorddevelopment",
+            "DiscordDevelopment",
+            "Discord Development",
+        ),
     ];
 
     let mut found = false;

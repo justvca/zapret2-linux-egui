@@ -10,6 +10,7 @@
 
 # --- Portable release archive ---
 *.zip
+*.tar.gz
 
 # --- Runtime data and user settings ---
 /gui_data/

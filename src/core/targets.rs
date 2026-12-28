@@ -31,7 +31,9 @@ fn url_host(url: &str) -> &str {
         .or_else(|| url.strip_prefix("http://"))
         .unwrap_or(url);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
     authority
         .rsplit_once(':')
         .filter(|(host, port)| !host.is_empty() && port.chars().all(|c| c.is_ascii_digit()))
@@ -103,7 +105,10 @@ mod tests {
     #[test]
     fn extracts_ping_host_from_urls() {
         assert_eq!(url_host("https://discord.com"), "discord.com");
-        assert_eq!(url_host("https://www.youtube.com/watch?v=1"), "www.youtube.com");
+        assert_eq!(
+            url_host("https://www.youtube.com/watch?v=1"),
+            "www.youtube.com"
+        );
         assert_eq!(url_host("http://example.com:8080/path"), "example.com");
         assert_eq!(url_host("https://example.com?q=1"), "example.com");
     }

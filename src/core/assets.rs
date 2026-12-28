@@ -202,11 +202,11 @@ pub fn sync_game_filter_flag(paths: &AppPaths, settings: &Settings) -> Result<()
         GameFilterMode::Tcp => "tcp",
         GameFilterMode::Udp => "udp",
     };
-    // Keep the exact layout used by service.bat so both front-ends can edit
-    // the same file without losing custom port ranges.
+    // Keep the exact layout used by service.bat; the GUI always uses the
+    // standard Flowseal port range.
     let text = format!(
-        "mode={mode}\ntcp={}\nudp={}\n",
-        settings.game_filter_tcp, settings.game_filter_udp
+        "mode={mode}\ntcp={ports}\nudp={ports}\n",
+        ports = settings::GAME_FILTER_PORTS
     );
     std::fs::write(&path, text).with_context(|| format!("не удалось записать {}", path.display()))
 }
@@ -442,7 +442,6 @@ fn is_managed_hosts_line(line: &[u8], managed: &std::collections::HashSet<String
     parts.any(|host| managed.contains(&host.to_ascii_lowercase()))
 }
 
-
 /// Pinned runtime release of `nfqws2` for Linux x86_64.
 pub const RUNTIME_TAG: &str = "v1.0.8";
 pub const RUNTIME_URL: &str =
@@ -481,8 +480,7 @@ fn has_strategies(paths: &AppPaths) -> bool {
     };
     // Mirrors `strategies::strategy_files`: a dedicated `strategies/` directory
     // wins when it contains launchers, otherwise `general*.bat` in the root.
-    let has_bat = has_strategy_bat(&paths.strategies, false)
-        || has_strategy_bat(&paths.root, true);
+    let has_bat = has_strategy_bat(&paths.strategies, false) || has_strategy_bat(&paths.root, true);
     let has_lua = paths.lua.join("zapret-lib.lua").is_file();
     let has_lists = paths.lists.join("list-general.txt").is_file();
     let has_fake = paths.bin.join("ACTIVE_DISCORD_UDP.bin").is_file();
@@ -507,10 +505,7 @@ fn unpack_zip_filtered(archive_path: &Path, destination: &Path) -> Result<()> {
             continue;
         };
         // The Flowseal archive wraps everything in one top-level directory.
-        let relative: PathBuf = enclosed
-            .components()
-            .skip(1)
-            .collect::<PathBuf>();
+        let relative: PathBuf = enclosed.components().skip(1).collect::<PathBuf>();
         if relative.as_os_str().is_empty() {
             continue;
         }
@@ -635,7 +630,10 @@ pub async fn install_runtime(client: &reqwest::Client, paths: &AppPaths) -> Resu
         }
         let _ = std::fs::remove_dir_all(&tmp_dir);
         super::elevate::make_world_readable(&paths.root);
-        Ok(format!("nfqws2 {RUNTIME_TAG} установлен: {}", destination.display()))
+        Ok(format!(
+            "nfqws2 {RUNTIME_TAG} установлен: {}",
+            destination.display()
+        ))
     })
     .await
 }
@@ -654,7 +652,10 @@ pub async fn install_strategies(client: &reqwest::Client, paths: &AppPaths) -> R
         let _ = std::fs::remove_file(&tmp_path);
         ensure_user_lists(&paths)?;
         super::elevate::make_world_readable(&paths.root);
-        Ok(format!("Ресурсы Flowseal {STRATEGIES_TAG} установлены в {}", paths.root.display()))
+        Ok(format!(
+            "Ресурсы Flowseal {STRATEGIES_TAG} установлены в {}",
+            paths.root.display()
+        ))
     })
     .await
 }

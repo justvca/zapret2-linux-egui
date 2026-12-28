@@ -356,12 +356,7 @@ pub async fn run_suite(
         .enumerate()
         .map(|(index, entry)| (entry.id.as_str(), index))
         .collect();
-    targets.sort_by_key(|target| {
-        order
-            .get(target.id.as_str())
-            .copied()
-            .unwrap_or(usize::MAX)
-    });
+    targets.sort_by_key(|target| order.get(target.id.as_str()).copied().unwrap_or(usize::MAX));
     Ok(targets)
 }
 
@@ -522,11 +517,7 @@ fn classify(
 
     // The core 16-20 KiB freeze signal: upload counted, response body empty,
     // total time at or above the timeout and curl aborted.
-    if up_bytes > 0
-        && down_bytes == 0
-        && time_secs >= timeout_secs as f64
-        && exit_code != Some(0)
-    {
+    if up_bytes > 0 && down_bytes == 0 && time_secs >= timeout_secs as f64 && exit_code != Some(0) {
         status = DpiStatus::LikelyBlocked;
     }
 
@@ -629,12 +620,15 @@ mod tests {
             })
         );
         assert_eq!(parse_metrics(""), None);
-        assert_eq!(parse_metrics("000 0 0 0.000\n"), Some(CurlMetrics {
-            code: "000".to_string(),
-            up_bytes: 0,
-            down_bytes: 0,
-            time_secs: 0.0,
-        }));
+        assert_eq!(
+            parse_metrics("000 0 0 0.000\n"),
+            Some(CurlMetrics {
+                code: "000".to_string(),
+                up_bytes: 0,
+                down_bytes: 0,
+                time_secs: 0.0,
+            })
+        );
         assert_eq!(parse_metrics("abc 1 2 3"), None);
     }
 

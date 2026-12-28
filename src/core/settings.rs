@@ -26,6 +26,9 @@ impl GameFilterMode {
     }
 }
 
+/// Standard Flowseal port range used by Game Filter for both TCP and UDP.
+pub const GAME_FILTER_PORTS: &str = "1024-65535";
+
 /// Flowseal 2.0.0 `YouTube WS` modes. The serialized names match
 /// `utils/youtube_ws.enabled` (`mode=...`) and `service.bat`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -120,13 +123,23 @@ impl IpsetMode {
             Self::Any => "Все адреса",
         }
     }
+}
 
-    pub fn description(self) -> &'static str {
-        match self {
-            Self::Loaded => "Использовать lists/ipset-all.txt",
-            Self::None => "Исключить весь IPv4-диапазон из фильтра",
-            Self::Any => "Фильтровать все IP-адреса",
-        }
+/// Display state of the IP set filter. Unlike [`IpsetMode`], it distinguishes
+/// an empty list file (`Loaded` mode with no list yet) from the intentional
+/// empty file used by Flowseal for the "all IPs" mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IpsetStatus {
+    Loaded,
+    Empty,
+    Disabled,
+    Any,
+}
+
+impl IpsetStatus {
+    /// Whether the IP set filter is actively filtering traffic.
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Loaded | Self::Any)
     }
 }
 
@@ -214,8 +227,6 @@ pub struct GameFilterPorts {
 pub struct Settings {
     pub strategy: Option<String>,
     pub game_filter: GameFilterMode,
-    pub game_filter_tcp: String,
-    pub game_filter_udp: String,
     pub ipset_mode: IpsetMode,
     /// Flowseal `YouTube WS` additional profile (`disabled`, `ws-fake`, ...).
     #[serde(deserialize_with = "deserialize_youtube_ws")]
@@ -224,9 +235,6 @@ pub struct Settings {
     pub discord_fake: Option<String>,
     /// Last applied game fake (file name inside `bin/`).
     pub game_fake: Option<String>,
-    /// What the window close button does. `Some(true)` hides to the tray,
-    /// `Some(false)` quits immediately, `None` asks every time.
-    pub close_to_tray: Option<bool>,
     /// Network interface the firewall rules are bound to (`any` or a Linux
     /// interface name such as `enp42s0`).
     pub interface: String,
@@ -239,13 +247,10 @@ impl Default for Settings {
         Self {
             strategy: None,
             game_filter: GameFilterMode::Disabled,
-            game_filter_tcp: "1024-65535".to_string(),
-            game_filter_udp: "1024-65535".to_string(),
             ipset_mode: IpsetMode::Loaded,
             youtube_ws: YoutubeWsMode::WsDisorder,
             discord_fake: None,
             game_fake: None,
-            close_to_tray: None,
             interface: ANY_INTERFACE.to_string(),
             firewall_backend: FirewallBackend::Nftables,
         }
@@ -294,7 +299,8 @@ impl Settings {
         };
 
         // The official script always writes `mode=`, `tcp=` and `udp=` lines,
-        // so ranges must never imply a mode on their own.
+        // so ranges must never imply a mode on their own. The GUI uses the
+        // standard Flowseal range and only imports the selected mode.
         let mut mode = GameFilterMode::Disabled;
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else {
@@ -312,16 +318,6 @@ impl Settings {
                     };
                 }
                 "all" => mode = GameFilterMode::TcpUdp,
-                "tcp" => {
-                    if is_valid_ports(value) {
-                        settings.game_filter_tcp = value.to_string();
-                    }
-                }
-                "udp" => {
-                    if is_valid_ports(value) {
-                        settings.game_filter_udp = value.to_string();
-                    }
-                }
                 _ => {}
             }
         }
@@ -330,12 +326,6 @@ impl Settings {
     }
 
     pub fn sanitize(&mut self) {
-        if !is_valid_ports(&self.game_filter_tcp) {
-            self.game_filter_tcp = "1024-65535".to_string();
-        }
-        if !is_valid_ports(&self.game_filter_udp) {
-            self.game_filter_udp = "1024-65535".to_string();
-        }
         if self.strategy.as_deref() == Some("") {
             self.strategy = None;
         }
@@ -358,42 +348,20 @@ impl Settings {
         // never used by real traffic and keeps the nfqws2 command line valid.
         let tcp = match self.game_filter {
             GameFilterMode::Disabled | GameFilterMode::Udp => "12".to_string(),
-            GameFilterMode::Tcp | GameFilterMode::TcpUdp => self.game_filter_tcp.clone(),
+            GameFilterMode::Tcp | GameFilterMode::TcpUdp => GAME_FILTER_PORTS.to_string(),
         };
         let udp = match self.game_filter {
             GameFilterMode::Disabled | GameFilterMode::Tcp => "12".to_string(),
-            GameFilterMode::Udp | GameFilterMode::TcpUdp => self.game_filter_udp.clone(),
+            GameFilterMode::Udp | GameFilterMode::TcpUdp => GAME_FILTER_PORTS.to_string(),
         };
         let combined = match self.game_filter {
             GameFilterMode::Disabled => "12".to_string(),
-            GameFilterMode::Tcp => self.game_filter_tcp.clone(),
-            GameFilterMode::Udp => self.game_filter_udp.clone(),
-            GameFilterMode::TcpUdp => self.game_filter_tcp.clone(),
+            GameFilterMode::Tcp | GameFilterMode::Udp | GameFilterMode::TcpUdp => {
+                GAME_FILTER_PORTS.to_string()
+            }
         };
         GameFilterPorts { tcp, udp, combined }
     }
-}
-
-pub fn is_valid_ports(value: &str) -> bool {
-    let value = value.trim();
-    if value.is_empty() {
-        return false;
-    }
-    value.split(',').all(|part| {
-        let part = part.trim();
-        if part.is_empty() {
-            return false;
-        }
-        if let Some((start, end)) = part.split_once('-') {
-            let (Ok(start), Ok(end)) = (start.trim().parse::<u16>(), end.trim().parse::<u16>())
-            else {
-                return false;
-            };
-            start >= 1 && end >= start
-        } else {
-            matches!(part.parse::<u16>(), Ok(port) if port >= 1)
-        }
-    })
 }
 
 pub fn parse_ipset_mode(text: &str) -> IpsetMode {
@@ -414,6 +382,26 @@ pub fn read_ipset_mode(paths: &AppPaths) -> IpsetMode {
     match std::fs::read_to_string(paths.lists.join("ipset-all.txt")) {
         Ok(text) => parse_ipset_mode(&text),
         Err(_) => IpsetMode::Loaded,
+    }
+}
+
+/// Resolves the visible IPSet status from the selected mode and the actual
+/// list file. An empty file is Flowseal's "all IPs" mode; "empty" is shown
+/// only when the list mode is selected but no list has been loaded yet.
+pub fn ipset_status(paths: &AppPaths, mode: IpsetMode) -> IpsetStatus {
+    match mode {
+        IpsetMode::Any => IpsetStatus::Any,
+        IpsetMode::None => IpsetStatus::Disabled,
+        IpsetMode::Loaded => {
+            let loaded = std::fs::metadata(paths.lists.join("ipset-all.txt"))
+                .map(|meta| meta.len() > 0)
+                .unwrap_or(false);
+            if loaded {
+                IpsetStatus::Loaded
+            } else {
+                IpsetStatus::Empty
+            }
+        }
     }
 }
 
@@ -486,20 +474,12 @@ mod tests {
         assert_eq!(normalize_interface("enp4s0"), "enp4s0");
         assert_eq!(normalize_interface("eth0; rm -rf /"), ANY_INTERFACE);
         assert_eq!(normalize_interface(""), ANY_INTERFACE);
-        assert_eq!(normalize_interface("a-very-long-interface-name"), ANY_INTERFACE);
+        assert_eq!(
+            normalize_interface("a-very-long-interface-name"),
+            ANY_INTERFACE
+        );
         let interfaces = available_interfaces();
         assert_eq!(interfaces.first().map(String::as_str), Some(ANY_INTERFACE));
-    }
-
-    #[test]
-    fn validates_port_ranges() {
-        assert!(is_valid_ports("1024-65535"));
-        assert!(is_valid_ports("443"));
-        assert!(is_valid_ports("80,443,8000-8100"));
-        assert!(!is_valid_ports(""));
-        assert!(!is_valid_ports("0-10"));
-        assert!(!is_valid_ports("9000-8000"));
-        assert!(!is_valid_ports("abc"));
     }
 
     #[test]
@@ -507,12 +487,25 @@ mod tests {
         let mut settings = Settings::default();
         settings.game_filter = GameFilterMode::TcpUdp;
         let ports = settings.game_filter_ports();
-        assert_eq!(ports.tcp, "1024-65535");
-        assert_eq!(ports.udp, "1024-65535");
+        assert_eq!(ports.tcp, GAME_FILTER_PORTS);
+        assert_eq!(ports.udp, GAME_FILTER_PORTS);
+        assert_eq!(ports.combined, GAME_FILTER_PORTS);
 
         settings.game_filter = GameFilterMode::Tcp;
         let ports = settings.game_filter_ports();
+        assert_eq!(ports.tcp, GAME_FILTER_PORTS);
         assert_eq!(ports.udp, "12");
+
+        settings.game_filter = GameFilterMode::Udp;
+        let ports = settings.game_filter_ports();
+        assert_eq!(ports.tcp, "12");
+        assert_eq!(ports.udp, GAME_FILTER_PORTS);
+
+        settings.game_filter = GameFilterMode::Disabled;
+        let ports = settings.game_filter_ports();
+        assert_eq!(ports.tcp, "12");
+        assert_eq!(ports.udp, "12");
+        assert_eq!(ports.combined, "12");
     }
 
     #[test]
@@ -529,8 +522,33 @@ mod tests {
         std::fs::write(&flag, "mode=all\ntcp=2000-3000\nudp=4000-5000\n").unwrap();
         let settings = Settings::load(&paths);
         assert_eq!(settings.game_filter, GameFilterMode::TcpUdp);
-        assert_eq!(settings.game_filter_tcp, "2000-3000");
-        assert_eq!(settings.game_filter_udp, "4000-5000");
+    }
+
+    #[test]
+    fn reports_ipset_status_for_each_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(dir.path());
+        std::fs::create_dir_all(&paths.lists).unwrap();
+        let list = paths.lists.join("ipset-all.txt");
+
+        // Empty file is Flowseal's "all IPs" mode.
+        std::fs::write(&list, "").unwrap();
+        assert_eq!(ipset_status(&paths, IpsetMode::Any), IpsetStatus::Any);
+        assert!(IpsetStatus::Any.is_active());
+        assert_eq!(ipset_status(&paths, IpsetMode::Loaded), IpsetStatus::Empty);
+        assert!(!IpsetStatus::Empty.is_active());
+
+        // List mode with a populated file is loaded and active.
+        std::fs::write(&list, "1.2.3.4/32\n").unwrap();
+        assert_eq!(ipset_status(&paths, IpsetMode::Loaded), IpsetStatus::Loaded);
+        assert!(IpsetStatus::Loaded.is_active());
+
+        // Missing file under list mode is still reported as empty.
+        std::fs::remove_file(&list).unwrap();
+        assert_eq!(ipset_status(&paths, IpsetMode::Loaded), IpsetStatus::Empty);
+
+        assert_eq!(ipset_status(&paths, IpsetMode::None), IpsetStatus::Disabled);
+        assert!(!IpsetStatus::Disabled.is_active());
     }
 
     #[test]
@@ -550,7 +568,10 @@ mod tests {
             "mode=ws-disorder2\n",
         )
         .unwrap();
-        assert_eq!(Settings::load(&paths).youtube_ws, YoutubeWsMode::WsDisorder2);
+        assert_eq!(
+            Settings::load(&paths).youtube_ws,
+            YoutubeWsMode::WsDisorder2
+        );
 
         std::fs::write(paths.utils.join("youtube_ws.enabled"), "mode=ws-fake\n").unwrap();
         assert_eq!(Settings::load(&paths).youtube_ws, YoutubeWsMode::WsFake);

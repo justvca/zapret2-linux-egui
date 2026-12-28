@@ -14,7 +14,7 @@ use std::process::Command;
 /// Title used for the main window.
 pub const WINDOW_TITLE: &str = "Zapret 2 GUI";
 
-const MESSAGE_TEXT: &str = "Программа уже запущена и работает в фоновом режиме (системный трей).";
+const MESSAGE_TEXT: &str = "Программа уже запущена.";
 
 fn uid() -> u32 {
     // SAFETY: getuid has no preconditions and never fails.
@@ -82,7 +82,6 @@ impl SingleInstance {
         let _ = file.flush();
         Some(Self { _file: Some(file) })
     }
-
 }
 
 impl Drop for SingleInstance {
@@ -118,7 +117,13 @@ fn notify_already_running() {
         let args: &[&str] = if program == "notify-send" {
             &["Zapret 2 GUI", MESSAGE_TEXT]
         } else {
-            &["--title", "Zapret 2 GUI", "--passivepopup", MESSAGE_TEXT, "4"]
+            &[
+                "--title",
+                "Zapret 2 GUI",
+                "--passivepopup",
+                MESSAGE_TEXT,
+                "4",
+            ]
         };
         if Command::new(program)
             .args(args)

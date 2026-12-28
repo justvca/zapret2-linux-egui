@@ -237,8 +237,7 @@ impl TesterSession {
         let paths = paths.clone();
         let strategy = strategy.clone();
         let settings = settings.clone();
-        match tokio::task::spawn_blocking(move || handle.start(&paths, &strategy, &settings))
-            .await
+        match tokio::task::spawn_blocking(move || handle.start(&paths, &strategy, &settings)).await
         {
             Ok(result) => result,
             Err(err) => Err(anyhow::anyhow!("не удалось запустить nfqws2: {err}")),
@@ -356,8 +355,7 @@ impl TesterSession {
             .map(|result| result.latency_ms)
             .collect();
         if !ping_latencies.is_empty() {
-            report.avg_ping_ms =
-                ping_latencies.iter().sum::<u128>() / ping_latencies.len() as u128;
+            report.avg_ping_ms = ping_latencies.iter().sum::<u128>() / ping_latencies.len() as u128;
         }
 
         report
@@ -581,15 +579,27 @@ mod tests {
 
     #[test]
     fn parses_icmp_reply_time_in_any_language() {
-        assert_eq!(parse_icmp_time(b"Reply from 1.1.1.1: bytes=32 time=12ms TTL=57"), Some(12));
-        assert_eq!(parse_icmp_time(b"Reply from 1.1.1.1: bytes=32 time<1ms TTL=57"), Some(1));
+        assert_eq!(
+            parse_icmp_time(b"Reply from 1.1.1.1: bytes=32 time=12ms TTL=57"),
+            Some(12)
+        );
+        assert_eq!(
+            parse_icmp_time(b"Reply from 1.1.1.1: bytes=32 time<1ms TTL=57"),
+            Some(1)
+        );
         // Russian OEM-encoded "время=7мс" (digits and '=' stay ASCII).
         assert_eq!(
             parse_icmp_time(b"\x8e\xe2\xe2\xe5\xe2: \xe7\xe8\xf1\xeb\xee \xe1\xe0\xe9\xf2=32 \xe2\xf0\xe5\xec\xff=7\xac\xe1 TTL=57"),
             Some(7)
         );
-        assert_eq!(parse_icmp_time(b"64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=12.3 ms"), Some(12));
-        assert_eq!(parse_icmp_time(b"64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=7 ms"), Some(7));
+        assert_eq!(
+            parse_icmp_time(b"64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=12.3 ms"),
+            Some(12)
+        );
+        assert_eq!(
+            parse_icmp_time(b"64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=7 ms"),
+            Some(7)
+        );
         assert_eq!(parse_icmp_time(b"Request timed out."), None);
     }
 

@@ -284,7 +284,8 @@ pub fn install_firewall(tcp_ports: &str, udp_ports: &str, interface: &str) -> Re
 fn shell_quote(arg: &str) -> String {
     if !arg.is_empty()
         && arg.chars().all(|ch| {
-            ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | ':' | '=' | ',' | '+' | '@')
+            ch.is_ascii_alphanumeric()
+                || matches!(ch, '_' | '-' | '.' | '/' | ':' | '=' | ',' | '+' | '@')
         })
     {
         return arg.to_string();
@@ -351,12 +352,7 @@ pub fn render_script(program: &str, tcp_ports: &str, udp_ports: &str, interface:
 }
 
 /// Writes the iptables systemd helper script to `path`.
-pub fn write_script(
-    path: &Path,
-    tcp_ports: &str,
-    udp_ports: &str,
-    interface: &str,
-) -> Result<()> {
+pub fn write_script(path: &Path, tcp_ports: &str, udp_ports: &str, interface: &str) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("не удалось создать {}", parent.display()))?;
@@ -383,10 +379,7 @@ mod tests {
     #[test]
     fn builds_reference_chain_commands() {
         let commands = setup_commands("80,443,1024-65535", "443,19294-19344", "enp42s0");
-        let rendered: Vec<String> = commands
-            .iter()
-            .map(|args| args.join(" "))
-            .collect();
+        let rendered: Vec<String> = commands.iter().map(|args| args.join(" ")).collect();
 
         assert!(rendered.iter().any(|line| line
             == "-t mangle -A zapret_post -o enp42s0 -p tcp -m multiport --dports 80,443,1024:65535 -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:6 -m mark ! --mark 0x40000000/0x40000000 -j NFQUEUE --queue-num 200 --queue-bypass"));
@@ -399,11 +392,10 @@ mod tests {
     #[test]
     fn any_interface_omits_device_filter() {
         let commands = setup_commands("443", "", "any");
-        let rendered: Vec<String> = commands
+        let rendered: Vec<String> = commands.iter().map(|args| args.join(" ")).collect();
+        assert!(!rendered
             .iter()
-            .map(|args| args.join(" "))
-            .collect();
-        assert!(!rendered.iter().any(|line| line.contains(" -o ") || line.contains(" -i ")));
+            .any(|line| line.contains(" -o ") || line.contains(" -i ")));
         assert!(rendered.iter().any(|line| line.contains("--dports 443")));
     }
 

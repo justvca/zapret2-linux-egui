@@ -105,7 +105,14 @@ pub fn ensure_writable_root(root: &Path) -> Result<()> {
     let script = "mkdir -p \"$1\" && chown -R \"$2:$3\" \"$1\" && chmod 0755 \"$1\"";
     run_privileged_checked(
         "/bin/sh",
-        &["-c", script, "zapret2-root", &root_text, &uid.to_string(), &gid.to_string()],
+        &[
+            "-c",
+            script,
+            "zapret2-root",
+            &root_text,
+            &uid.to_string(),
+            &gid.to_string(),
+        ],
     )
     .with_context(|| format!("не удалось подготовить каталог {}", root.display()))?;
 
@@ -196,8 +203,5 @@ fn temp_path(kind: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    std::env::temp_dir().join(format!(
-        "zapret2-gui-{kind}-{}-{nanos}",
-        std::process::id()
-    ))
+    std::env::temp_dir().join(format!("zapret2-gui-{kind}-{}-{nanos}", std::process::id()))
 }

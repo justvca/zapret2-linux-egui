@@ -7,7 +7,8 @@ description = "Lightweight Linux GUI for the zapret 2 DPI bypass engine"
 license = "MIT"
 
 [dependencies]
-dioxus = { version = "0.7.3", features = ["desktop"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui = "0.38"
 tokio = { version = "1", features = [
     "rt-multi-thread",
     "macros",
@@ -24,7 +25,6 @@ reqwest = { version = "0.12", default-features = false, features = [
     "rustls-tls",
 ] }
 anyhow = "1"
-ksni = { version = "0.3", features = ["blocking"] }
 libc = "0.2"
 flate2 = "1"
 tar = "0.4"
