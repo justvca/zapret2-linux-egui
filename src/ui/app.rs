@@ -1091,7 +1091,7 @@ async fn run_strategy_test(
                 abort_test_with_error(
                     &shared,
                     &ctx,
-                    "Suite DPI-checkers пуст или недоступен".to_string(),
+                    tester::EMPTY_DPI_TARGETS_ERROR.to_string(),
                 );
                 return;
             }

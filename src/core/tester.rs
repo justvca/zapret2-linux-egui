@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -216,6 +216,17 @@ const MAX_CONCURRENT_TARGETS: usize = 16;
 /// Stop testing a strategy once this many initial targets fail in a row.
 const FAIL_FAST_CONSECUTIVE_FAILURES: usize = 3;
 
+/// Error returned when the DPI Checker suite has no usable targets.
+pub const EMPTY_DPI_TARGETS_ERROR: &str =
+    "Не удалось загрузить цели для DPI Checker (проверьте доступ к hyperion-cs.github.io)";
+
+fn validate_dpi_targets(dpi_targets: &[dpi::SuiteEntry]) -> Result<()> {
+    if dpi_targets.is_empty() {
+        bail!(EMPTY_DPI_TARGETS_ERROR);
+    }
+    Ok(())
+}
+
 pub struct TesterSession {
     worker: service::TesterWorker,
 }
@@ -372,6 +383,12 @@ impl TesterSession {
         timeout: Duration,
     ) -> dpi::DpiReport {
         let mut report = dpi::DpiReport::new(strategy.id.clone(), strategy.name.clone());
+
+        let dpi_targets = suite;
+        if let Err(err) = validate_dpi_targets(dpi_targets) {
+            report.error = Some(err.to_string());
+            return report;
+        }
 
         if service::any_service_running() {
             report.error = Some(
@@ -601,6 +618,20 @@ mod tests {
             Some(7)
         );
         assert_eq!(parse_icmp_time(b"Request timed out."), None);
+    }
+
+    #[test]
+    fn rejects_empty_dpi_targets() {
+        let err = validate_dpi_targets(&[]).unwrap_err();
+        assert_eq!(err.to_string(), EMPTY_DPI_TARGETS_ERROR);
+
+        let targets = vec![dpi::SuiteEntry {
+            id: "test".to_string(),
+            provider: "provider".to_string(),
+            country: "country".to_string(),
+            host: "example.com".to_string(),
+        }];
+        assert!(validate_dpi_targets(&targets).is_ok());
     }
 
     #[test]
