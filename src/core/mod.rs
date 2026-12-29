@@ -16,5 +16,6 @@ pub mod settings;
 pub mod strategies;
 pub mod targets;
 pub mod tester;
+pub mod updater;
 
 pub use paths::AppPaths;

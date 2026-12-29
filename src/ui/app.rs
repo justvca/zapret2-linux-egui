@@ -11,6 +11,7 @@ use crate::core::{
     strategies::Strategy,
     targets,
     tester::{self, StrategyReport},
+    updater::{self, UpdateInfo},
     AppPaths,
 };
 use crate::single_instance::{self, SingleInstance};
@@ -18,7 +19,7 @@ use crate::single_instance::{self, SingleInstance};
 use super::style;
 use super::views;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tab {
     Dashboard,
     Settings,
@@ -155,6 +156,7 @@ pub struct UiState {
     pub details: Option<DetailsModal>,
     pub test_only_selected: bool,
     pub test_kind: TestKind,
+    pub update: Option<UpdateInfo>,
 }
 
 impl UiState {
@@ -292,6 +294,7 @@ impl App {
             details: None,
             test_only_selected: false,
             test_kind: TestKind::Standard,
+            update: None,
         }));
 
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -337,6 +340,16 @@ impl App {
         let status_paths = app.paths.clone();
         app.runtime.spawn(async move {
             status_loop(status_state, status_ctx, status_paths).await;
+        });
+
+        // Silent one-shot update check off the UI thread.
+        let update_state = app.state.clone();
+        let update_ctx = app.ctx.clone();
+        app.runtime.spawn(async move {
+            if let Some(update) = updater::check_latest().await {
+                lock_state(&update_state).update = Some(update);
+                update_ctx.request_repaint();
+            }
         });
 
         app

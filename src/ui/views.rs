@@ -6,7 +6,7 @@
 
 use eframe::egui::{
     self, pos2, Align, Color32, CornerRadius, CursorIcon, FontId, Frame, Label, Layout, Margin,
-    Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
+    Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 
 use std::process::{Command, Stdio};
@@ -18,6 +18,7 @@ use crate::core::{
     settings::{self, FirewallBackend, GameFilterMode, IpsetMode, IpsetStatus, YoutubeWsMode},
     targets,
     tester::{self, StrategyReport},
+    updater::UpdateInfo,
     AppPaths,
 };
 
@@ -147,73 +148,54 @@ fn score_bar(ui: &mut Ui, width: f32, fraction: f32) {
 }
 
 // ---------------------------------------------------------------------------
-// Title bar, sidebar and root render
+// Sidebar and root render
 // ---------------------------------------------------------------------------
 
-fn title_button(ui: &mut Ui, label: &str, danger: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
+fn update_badge(ui: &mut Ui, update: &UpdateInfo) -> egui::Response {
+    let text = format!("Доступно обновление: v{}", update.version);
+    let width = ui.available_width().max(80.0);
+    let galley = ui.painter().layout(
+        text,
+        FontId::proportional(10.5),
+        style::TEXT,
+        (width - 16.0).max(40.0),
+    );
+    let height = (galley.size().y + 14.0).max(30.0);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let hovered = response.hovered();
     if ui.is_rect_visible(rect) {
-        if hovered {
-            let fill = if danger {
-                Color32::from_rgb(229, 72, 77)
-            } else {
-                style::SURFACE
-            };
-            ui.painter().rect_filled(rect, CornerRadius::same(0), fill);
-        }
-        let color = if hovered {
-            Color32::WHITE
+        let fill = if hovered {
+            Color32::from_rgba_unmultiplied(109, 140, 255, 60)
         } else {
-            style::MUTED
+            style::ACCENT_SOFT
         };
-        let galley =
-            ui.painter()
-                .layout_no_wrap(label.to_string(), FontId::proportional(13.0), color);
+        let border = if hovered {
+            style::ACCENT
+        } else {
+            Color32::from_rgba_unmultiplied(109, 140, 255, 80)
+        };
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(7), fill);
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(7),
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+        let text_color = if hovered { style::TEXT } else { style::ACCENT };
         let pos = pos2(
             rect.center().x - galley.size().x / 2.0,
             rect.center().y - galley.size().y / 2.0,
         );
-        ui.painter().galley(pos, galley, color);
+        ui.painter().galley(pos, galley, text_color);
     }
-    if response.hovered() {
-        response.on_hover_cursor(CursorIcon::PointingHand)
+    if hovered {
+        response
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Открыть страницу релиза на GitHub")
     } else {
         response
     }
-}
-
-fn title_bar(ui: &mut Ui) {
-    let ctx = ui.ctx().clone();
-    let frame = Frame::new().fill(style::BG).inner_margin(Margin::same(0));
-    egui::Panel::top("zapret-titlebar")
-        .exact_size(32.0)
-        .resizable(false)
-        .frame(frame)
-        .show(ui, |ui| {
-            ui.set_height(32.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-
-                if title_button(ui, "✕", true).clicked() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-
-                if title_button(ui, "—", false).clicked() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                }
-
-                let drag_width = ui.available_width().max(0.0);
-                let (_, drag_resp) =
-                    ui.allocate_exact_size(Vec2::new(drag_width, 32.0), Sense::drag());
-                if drag_resp.drag_started() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                    // Wayland compositor owns the move now; release egui's drag
-                    // capture so it doesn't stick after the button is released.
-                    ctx.stop_dragging();
-                }
-            });
-        });
 }
 
 fn sidebar(ui: &mut Ui, st: &mut UiState) {
@@ -284,6 +266,15 @@ fn sidebar(ui: &mut Ui, st: &mut UiState) {
                     let elevated = st.status.elevated;
                     style::status_dot(ui, if elevated { "Root" } else { "pkexec" }, style::SUCCESS);
                 });
+                let update = st.update.clone();
+                if let Some(update) = update {
+                    ui.add_space(8.0);
+                    if update_badge(ui, &update).clicked() {
+                        if let Err(err) = service::open_url(&update.url) {
+                            st.show_toast(ToastKind::Error, err.to_string());
+                        }
+                    }
+                }
                 ui.add_space(16.0);
             });
         });
@@ -297,8 +288,8 @@ fn sidebar(ui: &mut Ui, st: &mut UiState) {
     }
 }
 
+#[allow(deprecated)] // Explicit composite scroll salt requested for per-tab state.
 pub fn render(ui: &mut Ui, st: &mut UiState, paths: &AppPaths, actions: &mut Vec<Action>) {
-    title_bar(ui);
     sidebar(ui, st);
 
     let frame = Frame::new().fill(style::BG).inner_margin(Margin {
@@ -309,7 +300,7 @@ pub fn render(ui: &mut Ui, st: &mut UiState, paths: &AppPaths, actions: &mut Vec
     });
     egui::CentralPanel::default().frame(frame).show(ui, |ui| {
         ScrollArea::vertical()
-            .id_salt("main-scroll")
+            .id_salt(egui::Id::new(("tab_scroll", st.tab)))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
@@ -325,7 +316,7 @@ pub fn render(ui: &mut Ui, st: &mut UiState, paths: &AppPaths, actions: &mut Vec
 
     let ctx = ui.ctx().clone();
     if st.details.is_some() {
-        details_modal(&ctx, st, paths);
+        details_modal(&ctx, st, paths, actions);
     }
     if st.toast.is_some() {
         toast_overlay(&ctx, st);
@@ -604,7 +595,7 @@ fn settings_view(ui: &mut Ui, st: &mut UiState, paths: &AppPaths, actions: &mut 
         setting_row(
             ui,
             "Game Filter",
-            Some("Дополнительные диапазоны TCP/UDP для фильтров nfqws2"),
+            None,
             296.0,
             |ui| {
                 if let Some(index) = style::segmented_sized(ui, 280.0, &game_items, true) {
@@ -735,7 +726,7 @@ fn settings_view(ui: &mut Ui, st: &mut UiState, paths: &AppPaths, actions: &mut 
         setting_row(
             ui,
             "YouTube WS",
-            Some("Дополнительный профиль для обхода YouTube"),
+            None,
             240.0,
             |ui| {
                 egui::ComboBox::from_id_salt("settings-youtube-ws")
@@ -1233,13 +1224,13 @@ fn tests_view(ui: &mut Ui, st: &mut UiState, paths: &AppPaths, actions: &mut Vec
             } else {
                 "Обновить списки"
             };
-            let response = style::small_button(
-                ui,
-                lists_label,
-                style::ButtonKind::Secondary,
-                !maintenance_busy,
-            )
-            .on_hover_text(
+            let response = style::hint_tooltip(
+                style::small_button(
+                    ui,
+                    lists_label,
+                    style::ButtonKind::Secondary,
+                    !maintenance_busy,
+                ),
                 "Скачивает официальные ipset-all.txt и list-general.txt Flowseal, сохраняя резервную копию IPSet.",
             );
             if response.clicked() {
@@ -1251,13 +1242,13 @@ fn tests_view(ui: &mut Ui, st: &mut UiState, paths: &AppPaths, actions: &mut Vec
             } else {
                 "Обновить Hosts"
             };
-            let response = style::small_button(
-                ui,
-                hosts_label,
-                style::ButtonKind::Secondary,
-                !maintenance_busy,
-            )
-            .on_hover_text(
+            let response = style::hint_tooltip(
+                style::small_button(
+                    ui,
+                    hosts_label,
+                    style::ButtonKind::Secondary,
+                    !maintenance_busy,
+                ),
                 "Обновляет управляемый блок Flowseal в /etc/hosts через pkexec; ваши строки сохраняются, копия пишется в hosts.bak.",
             );
             if response.clicked() {
@@ -1269,39 +1260,39 @@ fn tests_view(ui: &mut Ui, st: &mut UiState, paths: &AppPaths, actions: &mut Vec
             } else {
                 "Диагностика"
             };
-            let response = style::small_button(
-                ui,
-                diag_label,
-                style::ButtonKind::Secondary,
-                !diag_busy,
-            )
-            .on_hover_text(
+            let response = style::hint_tooltip(
+                style::small_button(
+                    ui,
+                    diag_label,
+                    style::ButtonKind::Secondary,
+                    !diag_busy,
+                ),
                 "Проверяет nftables, метки времени TCP, системный прокси, конфликтующие службы и состояние IPSet.",
             );
             if response.clicked() {
                 actions.push(Action::RunDiagnostics);
             }
 
-            let response = style::small_button(
-                ui,
-                "Метки TCP",
-                style::ButtonKind::Secondary,
-                !diag_busy,
-            )
-            .on_hover_text(
+            let response = style::hint_tooltip(
+                style::small_button(
+                    ui,
+                    "Метки TCP",
+                    style::ButtonKind::Secondary,
+                    !diag_busy,
+                ),
                 "Включает TCP timestamps через sysctl — часто требуется nfqws2 для корректного обхода DPI.",
             );
             if response.clicked() {
                 actions.push(Action::FixTimestamps);
             }
 
-            let response = style::small_button(
-                ui,
-                "Кэш Discord",
-                style::ButtonKind::Secondary,
-                !diag_busy,
-            )
-            .on_hover_text(
+            let response = style::hint_tooltip(
+                style::small_button(
+                    ui,
+                    "Кэш Discord",
+                    style::ButtonKind::Secondary,
+                    !diag_busy,
+                ),
                 "Закрывает Discord и удаляет папки Cache, Code Cache и GPUCache, чтобы сбросить зависшие загрузки.",
             );
             if response.clicked() {
@@ -1313,13 +1304,13 @@ fn tests_view(ui: &mut Ui, st: &mut UiState, paths: &AppPaths, actions: &mut Vec
             } else {
                 "Остановить конфликты"
             };
-            let response = style::small_button(
-                ui,
-                conflicts_label,
-                style::ButtonKind::Danger,
-                !diag_busy,
-            )
-            .on_hover_text(
+            let response = style::hint_tooltip(
+                style::small_button(
+                    ui,
+                    conflicts_label,
+                    style::ButtonKind::Danger,
+                    !diag_busy,
+                ),
                 "Останавливает конфликтующие службы и процессы (goodbyedpi, discordfix_zapret, zapret1 и др.).",
             );
             if response.clicked() {
@@ -1549,7 +1540,7 @@ fn modal_frame() -> Frame {
         .inner_margin(Margin::same(18))
 }
 
-fn apply_strategy(st: &mut UiState, paths: &AppPaths, strategy_id: &str, fallback_name: &str) {
+fn apply_strategy(st: &mut UiState, paths: &AppPaths, strategy_id: &str, fallback_name: &str) -> bool {
     let found = st
         .strategies
         .iter()
@@ -1560,12 +1551,12 @@ fn apply_strategy(st: &mut UiState, paths: &AppPaths, strategy_id: &str, fallbac
             ToastKind::Error,
             format!("Стратегия не найдена: {fallback_name}"),
         );
-        return;
+        return false;
     };
     st.settings.strategy = Some(id);
     st.persist(paths);
     st.add_log(format!("Выбрана стратегия: {name}"));
-    st.show_toast(ToastKind::Ok, format!("Применена стратегия: {name}"));
+    true
 }
 
 fn target_row(ui: &mut Ui, target: &tester::TargetResult) {
@@ -1690,7 +1681,12 @@ fn dpi_target_row(ui: &mut Ui, target: &dpi::DpiTarget) {
         });
 }
 
-fn details_modal(ctx: &egui::Context, st: &mut UiState, paths: &AppPaths) {
+fn details_modal(
+    ctx: &egui::Context,
+    st: &mut UiState,
+    paths: &AppPaths,
+    actions: &mut Vec<Action>,
+) {
     let Some(details) = st.details.clone() else {
         return;
     };
@@ -1839,15 +1835,18 @@ fn details_modal(ctx: &egui::Context, st: &mut UiState, paths: &AppPaths) {
         });
 
     if apply {
-        match &details {
+        let applied = match &details {
             DetailsModal::Standard(report) => {
-                apply_strategy(st, paths, &report.strategy_id, &report.strategy_name);
+                apply_strategy(st, paths, &report.strategy_id, &report.strategy_name)
             }
             DetailsModal::Dpi(report) => {
-                apply_strategy(st, paths, &report.strategy_id, &report.strategy_name);
+                apply_strategy(st, paths, &report.strategy_id, &report.strategy_name)
             }
-        }
+        };
         st.details = None;
+        if applied {
+            actions.push(Action::InstallService);
+        }
     } else if close || modal.should_close() {
         st.details = None;
     }
@@ -1871,12 +1870,13 @@ fn toast_overlay(ctx: &egui::Context, st: &mut UiState) {
             let inner = Frame::new()
                 .fill(style::TOAST_BG)
                 .stroke(Stroke::new(1.0, border))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::symmetric(12, 10))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(10, 7))
                 .show(ui, |ui| {
-                    ui.set_max_width(420.0);
+                    ui.set_max_width(360.0);
                     ui.horizontal(|ui| {
-                        style::chip(ui, mark, tone);
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        style::toast_status_icon(ui, mark, tone);
                         ui.label(RichText::new(&toast.text).size(12.0).color(style::TEXT));
                     });
                 });
@@ -1888,7 +1888,7 @@ fn toast_overlay(ctx: &egui::Context, st: &mut UiState) {
             if response.hovered() {
                 ui.painter().rect_stroke(
                     rect,
-                    CornerRadius::same(10),
+                    CornerRadius::same(8),
                     Stroke::new(1.0, style::ACCENT),
                     StrokeKind::Inside,
                 );

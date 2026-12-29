@@ -10,6 +10,11 @@
 - **Тесты и диагностика** — обновление списков и `/etc/hosts`, проверка правил фаервола, меток TCP (`sysctl`), системного прокси и конфликтующих служб, очистка кэша Discord, а также параллельный автотест стратегий (HTTP + ICMP) и DPI Checker.
 - **Нативный интерфейс** — компактное окно на `egui/eframe` без зависимости от браузерных движков и WebKitGTK.
 
+### Настройки
+
+- **Сетевой интерфейс** — `any` или конкретный сетевой адаптер.
+- **Бэкенд фаервола** — `nftables` или `iptables`.
+
 ## Установка
 
 ### Требования
@@ -28,6 +33,7 @@
    ```bash
    ./zapret2-gui
    ```
+4. Установите службу `zapret2.service` через приложение — правило Polkit для `pkexec` настраивается автоматически при установке службы `systemd`.
 
 ## Сборка из исходников
 
@@ -65,4 +71,4 @@ target/release/zapret2-gui
 
 ## Лицензия
 
-Проект распространяется под лицензией MIT. Оригинальные инструменты Zapret 2 и дистрибутив Flowseal развиваются их авторами в репозиториях [bol-van/zapret2](https://github.com "bol-van zapret2 github") и [Flowseal/zapret-discord-youtube](https://github.com "Flowseal zapret-discord-youtube github").
+Проект распространяется под лицензией MIT. Оригинальные инструменты Zapret 2 и дистрибутив Flowseal развиваются их авторами в репозиториях [bol-van/zapret2](https://github.com/bol-van/zapret2) и [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube). Windows-версия проекта доступна в репозитории [justvca/zapret2-gui](https://github.com/justvca/zapret2-gui).
